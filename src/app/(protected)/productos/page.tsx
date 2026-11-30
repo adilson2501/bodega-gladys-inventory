@@ -1,8 +1,9 @@
 import { connection } from "next/server";
-import { asc, ne } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { products } from "@/db/schema";
+import { inventoryMovements, products } from "@/db/schema";
+import { getProductOriginCounts } from "@/lib/products/catalog";
 
 import {
   ProductsClient,
@@ -22,6 +23,8 @@ export default async function ProductsPage({
   const productRows = await db
     .select({
       id: products.id,
+      origin: products.origin,
+      sourceBatchId: products.sourceBatchId,
       name: products.name,
       category: products.category,
        barcode: products.barcode,
@@ -33,10 +36,20 @@ export default async function ProductsPage({
       minimumStock: products.minimumStock,
     })
     .from(products)
-    .where(ne(products.origin, "SYNTHETIC"))
     .orderBy(asc(products.name));
 
-  const productList: ProductListItem[] = productRows;
+  const movementRows = await db
+    .select({ productId: inventoryMovements.productId, movementCount: count(inventoryMovements.id) })
+    .from(inventoryMovements)
+    .innerJoin(products, eq(inventoryMovements.productId, products.id))
+    .where(and(eq(inventoryMovements.origin, "SYNTHETIC"), eq(products.origin, "SYNTHETIC")))
+    .groupBy(inventoryMovements.productId);
+  const movementCounts = new Map(movementRows.map((row) => [row.productId, Number(row.movementCount)]));
+  const productList: ProductListItem[] = productRows.map((product) => ({
+    ...product,
+    movementCount: movementCounts.get(product.id) ?? 0,
+  }));
+  const originCounts = getProductOriginCounts(productList);
 
-  return <ProductsClient products={productList} searchQuery={query} />;
+  return <ProductsClient products={productList} searchQuery={query} originCounts={originCounts} />;
 }

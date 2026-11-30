@@ -432,7 +432,7 @@ describe("Inventory Increment 1A en staging", () => {
     expect(result?.saleId).toBeDefined();
     disposableSaleIds.add(result!.saleId!);
 
-    const response = await exportSales();
+    const response = await exportSales(new Request("http://localhost/api/export/sales"));
     const csv = await response.text();
     expect(response.status).toBe(200);
     expect(csv).toContain("sale_id,date,product_id,product,quantity,unit_price,line_total,payment_method,actor_id,actor_email,source");
