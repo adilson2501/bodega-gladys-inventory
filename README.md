@@ -11,7 +11,7 @@ Sistema de Inventario Inteligente para Bodega Gladys, desarrollado como proyecto
 | Campo              | Información                          |
 | ------------------ | ------------------------------------ |
 | Correo electrónico | adilsoncarden04@gmail.com            |
-| Contraseña         | Proporcionada al docente por privado |
+| Contraseña         | DEe4aKU65wzYqwJ |
 
 ### Instrucciones de acceso
 
