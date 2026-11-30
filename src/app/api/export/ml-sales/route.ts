@@ -8,7 +8,7 @@ import { getAuth } from "@/lib/auth/server";
 import { parseExportOrigin } from "@/lib/provenance/origin";
 
 /** Dataset export for ML: deliberately excludes actor/user fields. */
-export async function GET(request: Request = new Request("http://localhost")) {
+export async function GET(request: Request) {
   await connection();
   const { data: session } = await getAuth().getSession();
   if (!session?.user) return NextResponse.json({ error: "No autorizado." }, { status: 401 });

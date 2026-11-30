@@ -7,7 +7,7 @@ import { getAuth } from "@/lib/auth/server";
 import { products, saleItems, sales } from "@/db/schema";
 import { parseExportOrigin } from "@/lib/provenance/origin";
 
-export async function GET(request: Request = new Request("http://localhost")) {
+export async function GET(request: Request) {
   await connection();
   const { data: session } = await getAuth().getSession();
   if (!session?.user) return NextResponse.json({ error: "No autorizado." }, { status: 401 });

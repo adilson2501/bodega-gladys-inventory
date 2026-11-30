@@ -16,11 +16,14 @@ import {
   type ProductActionState,
 } from "@/actions/products";
 import { getStockStatus, type StockStatus } from "@/lib/inventory/stock-status";
-import { normalizeProductQuery, productMatchesQuery } from "@/lib/products/search";
+import { normalizeProductQuery } from "@/lib/products/search";
+import { filterCatalogProducts, paginateCatalogProducts, type CatalogOriginFilter } from "@/lib/products/catalog";
 import { unitLabels, unitOfMeasureValues } from "@/lib/validations/commercial";
 
 export type ProductListItem = {
   id: string;
+  origin: "REAL" | "SYNTHETIC" | "UNCLASSIFIED";
+  sourceBatchId: string | null;
   name: string;
   category: string | null;
   barcode: string | null;
@@ -30,27 +33,37 @@ export type ProductListItem = {
   purchaseCost: string;
   unitOfMeasure: (typeof unitOfMeasureValues)[number];
   isActive: boolean;
+  movementCount: number;
 };
+
+type OriginCounts = Record<ProductListItem["origin"], number>;
 
 type ProductsClientProps = {
   products: ProductListItem[];
   searchQuery: string;
+  originCounts: OriginCounts;
 };
 
-export function ProductsClient({ products, searchQuery }: ProductsClientProps) {
+const PAGE_SIZE = 20;
+
+export function ProductsClient({ products, searchQuery, originCounts }: ProductsClientProps) {
   const [isCreating, setIsCreating] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductListItem | null>(null);
   const [notice, setNotice] = useState("");
   const [stockFilter, setStockFilter] = useState<"ALL" | "LOW" | "OUT">("ALL");
+  const [originFilter, setOriginFilter] = useState<CatalogOriginFilter>("ALL");
+  const [page, setPage] = useState(1);
   const [query, setQuery] = useState(searchQuery);
   const dialogOpenerRef = useRef<HTMLElement | null>(null);
   const normalizedQuery = normalizeProductQuery(query);
-  const visibleProducts = products.filter((product) => {
-    const matchesSearch = productMatchesQuery(product, normalizedQuery);
-    const matchesStock = stockFilter === "ALL"
-      || (stockFilter === "OUT" ? product.currentStock === 0 : product.currentStock <= product.minimumStock);
-    return matchesSearch && matchesStock;
-  });
+  const filteredProducts = filterCatalogProducts(products, normalizedQuery, originFilter, stockFilter);
+  const paginatedProducts = paginateCatalogProducts(filteredProducts, page, PAGE_SIZE);
+  const pageCount = paginatedProducts.pageCount;
+  const visibleProducts = paginatedProducts.items;
+
+  // Reset pagination when a filter changes; the effect keeps filter controls independent.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => setPage(1), [normalizedQuery, originFilter, stockFilter]);
 
   function closeForm() {
     setIsCreating(false);
@@ -80,6 +93,12 @@ export function ProductsClient({ products, searchQuery }: ProductsClientProps) {
         </button>
       </section>
 
+      <section aria-label="Conteo de productos por origen" className="grid grid-cols-3 gap-2">
+        <OriginCount label="Operativos" value={originCounts.REAL + originCounts.UNCLASSIFIED} />
+        <OriginCount label="SYNTHETIC" value={originCounts.SYNTHETIC} />
+        <OriginCount label="Total" value={products.length} />
+      </section>
+
       {notice ? (
         <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
           {notice}
@@ -105,6 +124,10 @@ export function ProductsClient({ products, searchQuery }: ProductsClientProps) {
         {([["ALL", "Todos"], ["LOW", "Por reponer"], ["OUT", "Agotados"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={stockFilter === value} onClick={() => setStockFilter(value)} className={`min-h-10 shrink-0 rounded-lg px-3 text-sm font-bold ${stockFilter === value ? "bg-emerald-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{label}</button>)}
       </div>
 
+      <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Filtrar productos por origen">
+        {([["ALL", `Todos (${products.length})`], ["OPERATIONAL", `Operativos (${originCounts.REAL + originCounts.UNCLASSIFIED})`], ["SYNTHETIC", `SYNTHETIC (${originCounts.SYNTHETIC})`]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={originFilter === value} onClick={() => setOriginFilter(value)} className={`min-h-10 shrink-0 rounded-lg px-3 text-sm font-bold ${originFilter === value ? "bg-slate-800 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{label}</button>)}
+      </div>
+
       {visibleProducts.length > 0 ? (
         <section className="grid gap-2" aria-label="Lista de productos">
           {visibleProducts.map((product) => (
@@ -122,6 +145,8 @@ export function ProductsClient({ products, searchQuery }: ProductsClientProps) {
       ) : (
         <EmptyProductsState hasSearch={Boolean(normalizedQuery)} onCreate={() => setIsCreating(true)} />
       )}
+
+      {filteredProducts.length > PAGE_SIZE ? <nav aria-label="Paginación de productos" className="flex items-center justify-between gap-3"><p className="text-sm text-slate-600">Página {page} de {pageCount} · {filteredProducts.length} resultados</p><div className="flex gap-2"><button type="button" disabled={page === 1} onClick={() => setPage((current) => current - 1)} className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold disabled:opacity-40">Anterior</button><button type="button" disabled={page === pageCount} onClick={() => setPage((current) => current + 1)} className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-bold disabled:opacity-40">Siguiente</button></div></nav> : null}
 
       {isCreating || editingProduct ? (
         <ProductForm
@@ -143,12 +168,13 @@ function ProductCard({
   onEdit: (opener: HTMLButtonElement) => void;
 }) {
   const status = getStockStatus(product.currentStock, product.minimumStock);
+  const isSynthetic = product.origin === "SYNTHETIC";
 
   return (
     <article className="surface px-3 py-2.5 sm:p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-base font-bold text-slate-950">{product.name}</h2>
+          <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-base font-bold text-slate-950">{product.name}</h2>{isSynthetic ? <span className="rounded-md bg-violet-100 px-2 py-1 text-[11px] font-bold text-violet-900">SYNTHETIC · DEMO</span> : null}</div>
           <p className="mt-0.5 text-[12px] text-slate-600">{product.category || "Sin categoría"} · {unitLabels[product.unitOfMeasure]}</p>
           {product.barcode ? <p className="mt-0.5 text-[12px] text-slate-500">Código: {product.barcode}</p> : null}
         </div>
@@ -160,18 +186,19 @@ function ProductCard({
         <StockValue label="Stock" value={product.currentStock} />
         <StockValue label="Mínimo" value={product.minimumStock} />
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
+       {isSynthetic ? <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50 px-2 py-2 text-xs text-violet-950">Demo: stock almacenado {product.currentStock} · {product.movementCount} movimiento{product.movementCount === 1 ? "" : "s"} sintético{product.movementCount === 1 ? "" : "s"}. No afecta ventas, compras ni inventario operativo.</div> : null}
+       <div className="mt-2 flex items-center justify-between gap-2">
       <p className={`text-xs font-bold ${product.isActive ? "text-emerald-700" : "text-slate-500"}`}>
         {product.isActive ? "Producto activo" : "Producto inactivo"}
       </p>
 
-       <button
-        type="button"
-        onClick={(event) => onEdit(event.currentTarget)}
+        {isSynthetic ? <Link href={`/predicciones?product=${product.id}`} className="min-h-9 rounded-lg border border-violet-300 px-3 py-2 text-xs font-bold text-violet-900 hover:bg-violet-50">Ver predicción</Link> : <button
+          type="button"
+          onClick={(event) => onEdit(event.currentTarget)}
           className="min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100"
-       >
-         Editar
-       </button>
+        >
+          Editar
+        </button>}
       </div>
     </article>
   );
@@ -239,6 +266,10 @@ function EmptyProductsState({
       )}
     </section>
   );
+}
+
+function OriginCount({ label, value }: { label: string; value: number }) {
+  return <div className="rounded-lg border border-slate-200 bg-white px-3 py-2"><p className="text-[11px] text-slate-600">{label}</p><p className="text-lg font-bold text-slate-950">{value}</p></div>;
 }
 
 function ProductForm({
@@ -315,13 +346,13 @@ function ProductForm({
               {product ? "Editar producto" : "Agregar producto"}
             </h2>
           </div>
-          <button
-            type="button"
+        <button
+         type="button"
             onClick={onCancel}
             className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"
           >
             Cerrar
-          </button>
+        </button>
         </div>
 
         <p className="mt-2 text-sm leading-5 text-slate-700">
